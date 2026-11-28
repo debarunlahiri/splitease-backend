@@ -14,7 +14,10 @@
     "migrate": "tsx src/database/migrate.ts",
     "app-version": "tsx src/scripts/publish-app-version.ts",
     "admin": "tsx src/scripts/create-admin.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:unit": "tsx --test tests/unit/*.test.ts",
+    "test:integration": "tsx --test --test-concurrency=1 tests/integration/*.test.ts",
+    "test": "npm run test:unit && npm run test:integration"
   },
   "dependencies": {
     "@apple/app-store-server-library": "^1.5.0",

@@ -478,3 +478,29 @@ elsewhere, for example the website's `public/downloads/`.
   made for a person it gets its number and keeps it; later payments update the amounts and status. Migration `018_invoices.sql`.
 - `GET /api/v1/invoices?q=` lists invoices you issued or were billed on, newest first; `q` matches the number, a name, the group or an item.
   Admins can search all of them at `GET /api/v1/admin/invoices?q=`.
+
+
+## CI/CD (GitHub Actions)
+
+`.github/workflows/ci-cd.yml` runs on every push and pull request to `main`:
+
+1. **test**: `npm ci`, typecheck, build, unit tests (`npm run test:unit`) and integration tests
+   (`npm run test:integration`, against a throwaway PostgreSQL service container).
+2. **deploy** (push to `main` only, after tests pass): SSHes into the Lightsail server and runs
+   `scripts/deploy.sh` (git reset to `origin/main`, `npm ci`, build, `pm2 restart`, health check,
+   automatic rollback if `/health` does not answer).
+
+Locally: `docker compose up -d postgres`, then `npm test`.
+
+### One-time setup
+
+In the GitHub repo, **Settings > Secrets and variables > Actions**, add:
+
+| Secret | Value |
+|---|---|
+| `LIGHTSAIL_HOST` | `65.2.206.215` |
+| `LIGHTSAIL_USER` | `ubuntu` |
+| `LIGHTSAIL_SSH_KEY` | the full contents of the Lightsail `.pem` private key |
+
+Optionally create a `production` environment (Settings > Environments) to require approval before deploys.
+The server already has the repo at `~/splitease-backend` with PM2 process `splitease-backend`.
