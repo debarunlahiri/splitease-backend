@@ -504,3 +504,14 @@ In the GitHub repo, **Settings > Secrets and variables > Actions**, add:
 
 Optionally create a `production` environment (Settings > Environments) to require approval before deploys.
 The server already has the repo at `~/splitease-backend` with PM2 process `splitease-backend`.
+
+### Low-memory server (Lightsail 1 GB)
+
+The server has ~900 MB of RAM, so CI builds the code and uploads `dist/`; the server only runs
+`npm ci --omit=dev`. Add swap once so installs are never OOM-killed (exit 137):
+
+```bash
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
