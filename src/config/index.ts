@@ -124,6 +124,13 @@ export const config = {
             .map((value) => value.trim())
             .filter((value) => value.length > 0),
     },
+    // Per-IP request limits (fixed window). Behind nginx, which also rate limits (see deploy/nginx).
+    rateLimit: {
+        enabled: bool('RATE_LIMIT_ENABLED', true),
+        windowMs: duration('RATE_LIMIT_WINDOW', 'PT1M'),
+        globalMax: Math.max(1, int('RATE_LIMIT_GLOBAL_MAX', 300)),
+        authMax: Math.max(1, int('RATE_LIMIT_AUTH_MAX', 20)),
+    },
     apiLog: {
         enabled: bool('API_LOG_ENABLED', true),
         bodyLimit: Math.max(0, Math.min(int('API_LOG_BODY_LIMIT', 16_384), 65_536)),

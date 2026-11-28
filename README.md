@@ -482,36 +482,121 @@ elsewhere, for example the website's `public/downloads/`.
 
 ## CI/CD (GitHub Actions)
 
-`.github/workflows/ci-cd.yml` runs on every push and pull request to `main`:
+`.github/workflows/ci-cd.yml` runs on every push and pull request to `main`.
 
-1. **test**: `npm ci`, typecheck, build, unit tests (`npm run test:unit`) and integration tests
-   (`npm run test:integration`, against a throwaway PostgreSQL service container).
-2. **deploy** (push to `main` only, after tests pass): SSHes into the Lightsail server and runs
-   `scripts/deploy.sh` (git reset to `origin/main`, `npm ci`, build, `pm2 restart`, health check,
-   automatic rollback if `/health` does not answer).
+```
+push / PR ──> test job ──────────────────────────> deploy job (push to main only)
+              npm ci, typecheck, build,            build dist/, rsync it to the server,
+              unit tests, integration tests        run scripts/deploy.sh over SSH
+              (PostgreSQL service container)
+```
 
-Locally: `docker compose up -d postgres`, then `npm test`.
+**Deploy steps** (`scripts/deploy.sh`, run on the server):
+
+1. `git reset --hard origin/main`
+2. `npm ci --omit=dev` (production dependencies only, before touching the running app)
+3. swap `dist.new` into `dist` (the previous build is kept as `dist.prev`)
+4. `pm2 restart splitease-backend` and poll `GET /health` for up to 60 seconds
+5. if the health check fails, restore `dist.prev`, reset to the previous commit and restart
+
+The code is built in GitHub Actions, not on the server: the Lightsail box has about 900 MB of RAM and
+a full `npm ci` with the dev dependencies was killed by the out-of-memory killer (`exit code 137`).
+
+### Tests
+
+| Command | What it runs | Needs |
+|---|---|---|
+| `npm run test:unit` | `tests/unit/*.test.ts` | nothing |
+| `npm run test:integration` | `tests/integration/*.test.ts` (real Express app, real database) | PostgreSQL via `DATABASE_URL` |
+| `npm test` | both | PostgreSQL |
+
+Locally: `docker compose up -d postgres`, then `npm test`. Tests use Node's built-in test runner through `tsx`.
+
+What is covered:
+
+- **Unit**: expense split calculator (equal, exact, percentage, shares, rounding, error cases), money and
+  ISO-duration helpers, UPI ID checks, every request validator (auth, group, expense, settlement, common
+  types), HTTP helpers (UUID params, pagination), token helpers, and the `authenticate`, `cors` and
+  error-handler middleware.
+- **Integration**: `/health` and `/actuator/health`, JSON 404, malformed JSON, public endpoints
+  (`/app/links`, `/app/languages`, `/app/strings`, `/subscriptions/plans`), 401 on every protected router,
+  registration validation, duplicate and case-insensitive duplicate registration, login and token errors,
+  and CORS preflight.
 
 ### One-time setup
 
-In the GitHub repo, **Settings > Secrets and variables > Actions**, add:
+1. In the GitHub repo open **Settings > Secrets and variables > Actions** and add:
 
-| Secret | Value |
+   | Secret | Value |
+   |---|---|
+   | `LIGHTSAIL_HOST` | the server IP address |
+   | `LIGHTSAIL_USER` | `ubuntu` |
+   | `LIGHTSAIL_SSH_KEY` | the full contents of the Lightsail `.pem` private key, including the BEGIN and END lines |
+
+   The deploy job uses the `production` environment, so the secrets can live either at repository level or
+   under **Settings > Environments > production**. Add required reviewers there to approve each deploy.
+
+2. Add swap on the server once, so installs are never OOM-killed:
+
+   ```bash
+   sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+   sudo mkswap /swapfile && sudo swapon /swapfile
+   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+   free -m    # Swap should show about 2047
+   ```
+
+3. The server needs the repo at `~/splitease-backend` (with its `.env`), Node, PM2 and `rsync`.
+
+### Troubleshooting
+
+| Symptom | Cause and fix |
 |---|---|
-| `LIGHTSAIL_HOST` | `65.2.206.215` |
-| `LIGHTSAIL_USER` | `ubuntu` |
-| `LIGHTSAIL_SSH_KEY` | the full contents of the Lightsail `.pem` private key |
+| `Missing GitHub secrets: ...` in "Configure SSH" | A secret is not set, or is on the wrong level (repository vs `production` environment). |
+| `exit code 137` / `Killed` during `npm ci` | The server ran out of memory. Add swap (step 2). `node_modules` may be half-installed until a deploy succeeds; do not restart PM2 before then. |
+| `dist.new missing` | The rsync upload step failed or `rsync` is not installed on the server (`sudo apt install rsync`). |
+| `Health check failed, rolling back` | The new build did not answer on `/health`. Check `pm2 logs splitease-backend --err`. The previous version is restored automatically. |
+| Integration tests fail to connect | Start PostgreSQL (`docker compose up -d postgres`) and check `DATABASE_URL`. |
 
-Optionally create a `production` environment (Settings > Environments) to require approval before deploys.
-The server already has the repo at `~/splitease-backend` with PM2 process `splitease-backend`.
+## Security hardening, rate limiting and DDoS protection
 
-### Low-memory server (Lightsail 1 GB)
+No system is "unhackable"; this layers the defences that matter and is honest about the limits.
 
-The server has ~900 MB of RAM, so CI builds the code and uploads `dist/`; the server only runs
-`npm ci --omit=dev`. Add swap once so installs are never OOM-killed (exit 137):
+**Tampering in transit (someone in the middle changing a request or response)**
+- All traffic goes over HTTPS (Let's Encrypt on nginx). TLS encrypts and integrity-protects both
+  directions, so a network attacker cannot read or alter them.
+- `Strict-Transport-Security` tells browsers to refuse plain HTTP for a year; `Cache-Control: no-store`,
+  `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and a locked-down CSP are set on responses
+  (`src/middlewares/security-headers.ts`).
+- Next step for the Android app: certificate (public key) pinning, so even a user-installed fake CA
+  cannot intercept traffic.
+
+**Tampering by the user themself.** A user always controls their own device and can edit their own
+requests, so the server never trusts the client: identity comes only from the signed JWT, every body is
+validated with zod, amounts and splits are recomputed on the server, and ownership/membership is checked
+on every route. Signing requests with a key shipped inside the app would not stop this, so it is not used.
+
+**Rate limiting** (per client IP, two layers)
+- App (`src/middlewares/rate-limit.ts`): 300 requests/minute overall and 20/minute on `/api/v1/auth` and
+  admin auth, answered with `429` and `Retry-After`. Tune with `RATE_LIMIT_*` in `.env`. Login also has the
+  existing per-email lockout.
+- nginx (`deploy/nginx/`): 10 req/s per IP on the API (burst 30), 5 req/s on auth (burst 10), 20 concurrent
+  connections per IP, short header/body timeouts against slow-loris, 2 MB body cap.
+- Node closes requests that take over 30 s and caps open connections at 1000.
+
+**DDoS.** The nginx and app limits stop abusive single clients and small floods. A real distributed
+flood saturates the network link before it reaches nginx, and a 1 GB server cannot absorb that. For that
+case put Cloudflare (free plan) in front of `api.lambrk.com` (proxied DNS record, SSL mode Full (strict)),
+and restrict ports 80/443 to Cloudflare IP ranges in the Lightsail firewall. Close ports 9090, 9890 and 8080
+so nothing can bypass nginx.
+
+**Apply the nginx files on the server** (review first; this edits production nginx):
 
 ```bash
-sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
-sudo mkswap /swapfile && sudo swapon /swapfile
-echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+sudo cp deploy/nginx/lambrk-limits.conf /etc/nginx/conf.d/lambrk-limits.conf
+sudo mkdir -p /etc/nginx/snippets && sudo cp deploy/nginx/lambrk-protect.conf /etc/nginx/snippets/
+sudo cp deploy/nginx/lambrk.conf /etc/nginx/sites-available/lambrk   # then re-run certbot --nginx -d api.lambrk.com
+sudo nginx -t && sudo systemctl reload nginx
 ```
+
+Also recommended on the server: `sudo apt install -y fail2ban unattended-upgrades`, SSH key-only login
+(`PasswordAuthentication no`), and keep `.env` and the service account key mode `600`.

@@ -48,6 +48,9 @@ async function main(): Promise<void> {
     // (and headersTimeout must stay above keepAliveTimeout).
     server.keepAliveTimeout = 65_000;
     server.headersTimeout = 66_000;
+    // Slow-loris protection: a request must arrive fully within 30 seconds, and connections are capped.
+    server.requestTimeout = 30_000;
+    server.maxConnections = 1000;
 
     let shuttingDown = false;
     const shutdown = (signal: string) => {

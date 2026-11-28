@@ -33,6 +33,7 @@ jobs:
       JWT_SECRET: ci-only-secret-that-is-at-least-32-characters-long
       API_LOG_ENABLED: "false"
       AUTO_MIGRATE: "true"
+      RATE_LIMIT_AUTH_MAX: "1000"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
