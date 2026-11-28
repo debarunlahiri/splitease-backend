@@ -31,6 +31,8 @@ export interface ExpenseCreatedEvent {
     amount: string;
     currency: string;
     shares: EventShare[];
+    /** Set when the spin-the-bottle game picked this person to pay the whole amount. */
+    spinLoserId?: string;
     occurredAt: string;
 }
 

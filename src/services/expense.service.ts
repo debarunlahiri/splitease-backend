@@ -37,6 +37,8 @@ export interface ExpenseInput {
     payByDate?: string | null;
     receipt?: Receipt | null;
     attachmentIds?: string[];
+    /** The person the spin-the-bottle game picked to pay the whole amount (create only). */
+    spinLoserId?: string | null;
 }
 
 export interface ExpenseView {
@@ -255,6 +257,17 @@ export async function createExpense(
         shares.map((share) => share.userId),
         PARTICIPANTS_MUST_BE_MEMBERS,
     );
+    if (input.spinLoserId) {
+        // The game result must really be "this person pays everything".
+        const loserShare = shares.find((share) => share.userId === input.spinLoserId);
+        if (
+            !loserShare ||
+            input.spinLoserId === input.paidBy ||
+            !loserShare.amount.equals(input.amount)
+        ) {
+            throw badRequest('The spin result must be another member who pays the whole amount');
+        }
+    }
     const now = new Date();
     const expense = (
         await db.query(
@@ -300,6 +313,7 @@ export async function createExpense(
         amount: created.amount,
         currency: created.currency,
         shares: created.shares,
+        spinLoserId: input.spinLoserId ?? undefined,
         occurredAt: now.toISOString(),
     };
     await appendEvent(db, Topics.expenseCreated, 'ExpenseCreatedEvent', expense.group_id, expense.id, event);

@@ -126,6 +126,11 @@ describe('expense validators', () => {
         assert.equal(parsed.currency, 'INR');
         assert.equal(parsed.amount.toString(), '100');
     });
+    it('accepts an optional spin-the-bottle result and rejects a non-UUID one', () => {
+        assert.equal(CreateExpense.safeParse({ ...valid, spinLoserId: ID2 }).success, true);
+        assert.equal(CreateExpense.safeParse({ ...valid, spinLoserId: null }).success, true);
+        assert.ok('spinLoserId' in fieldErrors(CreateExpense, { ...valid, spinLoserId: 'nope' }));
+    });
     it('rejects bad amounts', () => {
         assert.ok('amount' in fieldErrors(CreateExpense, { ...valid, amount: 0 }));
         assert.ok('amount' in fieldErrors(CreateExpense, { ...valid, amount: '1.234' }));

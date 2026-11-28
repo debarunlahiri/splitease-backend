@@ -44,7 +44,11 @@ const expenseFields = {
     ).optional(),
 };
 
-export const CreateExpense = z.object({ groupId: uuid, ...expenseFields });
+/**
+ * `spinLoserId` is set when the "spin the bottle" game picked who pays the whole amount: that person must be the
+ * only one with a share, and is told they have to pay.
+ */
+export const CreateExpense = z.object({ groupId: uuid, spinLoserId: uuid.nullish(), ...expenseFields });
 export const UpdateExpense = z.object(expenseFields);
 
 /** Omit `amount` to mark the person's whole remaining share as paid. */

@@ -6,6 +6,7 @@ import { subscribe } from '../events/outbox';
 import {
     ConnectionAddedEvent,
     connectionAddedMessage,
+    ExpenseCreatedEvent,
     InvitationCreatedEvent,
     SettlementRecordedEvent,
     Topics,
@@ -654,6 +655,37 @@ export function registerMailConsumers(): void {
                     group ? group.name : null,
                 ),
                 'payment',
+            );
+        },
+    );
+
+    // Spin the bottle: the person it picked is emailed that they pay the whole amount.
+    subscribe(
+        Topics.expenseCreated,
+        'mail-spin-picked',
+        async (conn, event: ExpenseCreatedEvent) => {
+            if (!event.spinLoserId) return;
+            const loser = (await conn.query('SELECT email FROM users WHERE id = $1', [event.spinLoserId])).rows[0];
+            if (!loser) return;
+            const payer = (await displayName(conn, event.paidBy)) ?? 'A friend';
+            const expense = (await conn.query('SELECT description FROM expenses WHERE id = $1', [event.expenseId])).rows[0];
+            const amount = `${event.currency} ${event.amount}`;
+            const what = expense ? ` for "${expense.description}"` : '';
+            const subject = `The bottle picked you: you pay ${amount}`;
+            const url = appLink('/open');
+            await queueMail(
+                conn,
+                {
+                    to: loser.email,
+                    subject,
+                    text: `${payer} spun the bottle and it picked you. You pay ${amount}${what}.\n\nOpen SplitEase: ${url}`,
+                    html: layout({
+                        heading: 'The bottle picked you! 🍾',
+                        bodyHtml: `<p>${escapeHtml(payer)} spun the bottle and it picked you. You pay <strong>${escapeHtml(amount)}</strong>${escapeHtml(what)}.</p>`,
+                        button: { label: 'Open SplitEase', url },
+                    }),
+                },
+                'spin-picked',
             );
         },
     );

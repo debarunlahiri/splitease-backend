@@ -306,6 +306,21 @@ function recipients(
 async function expenseCreated(db: Db, event: ExpenseCreatedEvent): Promise<void> {
     const title = await titleFor(db, event.groupId, 'Expense added');
     for (const userId of recipients(event.actorId, event)) {
+        if (userId === event.spinLoserId) {
+            const expense = (await db.query('SELECT description FROM expenses WHERE id = $1', [event.expenseId])).rows[0];
+            const payer = (await db.query('SELECT display_name FROM users WHERE id = $1', [event.paidBy])).rows[0];
+            await writeNotification(
+                db,
+                userId,
+                'EXPENSE_SPIN_PICKED',
+                'The bottle picked you! 🍾',
+                `${payer?.display_name ?? 'A friend'} spun the bottle and you pay ${event.currency} ${event.amount}` +
+                    (expense ? ` for "${expense.description}"` : '') +
+                    '. Open SplitEase to pay.',
+                { groupId: event.groupId, expenseId: event.expenseId },
+            );
+            continue;
+        }
         await writeNotification(
             db,
             userId,
