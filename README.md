@@ -600,3 +600,16 @@ sudo nginx -t && sudo systemctl reload nginx
 
 Also recommended on the server: `sudo apt install -y fail2ban unattended-upgrades`, SSH key-only login
 (`PasswordAuthentication no`), and keep `.env` and the service account key mode `600`.
+
+## Live payment updates (Server-Sent Events)
+
+`GET /api/v1/public/pay/:code/events` (public, no sign-in) streams the pay link's state. Events:
+`payment` (same JSON as `GET /api/v1/public/pay/:code`, sent on connect and whenever it changes) and
+`gone` (link expired). One shared watcher per link re-reads it every 2 seconds and a friend's
+"I've paid" pushes immediately, so the payer's confirm or reject in the app reaches every open
+pay page within about 2 seconds. Streams are limited (10 per IP, 50 per link, 2000 total), end after
+5 minutes (browsers reconnect by themselves) and nginx must not buffer them (`deploy/nginx/lambrk.conf`).
+
+Website: set `NEXT_PUBLIC_API_URL=https://api.lambrk.com` (the browser connects straight to the API),
+and make sure the backend's `APP_URL` includes the website's address so CORS allows it. Without that
+variable the pay page falls back to polling.
